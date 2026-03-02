@@ -28,5 +28,5 @@ for term in search_terms:
 
 combined = pd.concat(all_jobs, ignore_index=True).drop_duplicates(subset=["job_url"])
 print(f"\nTotal unique jobs: {len(combined)}")
-print(combined.head())
+
 combined.to_csv("jobs.csv", quoting=csv.QUOTE_NONNUMERIC, escapechar="\\", index=False)
