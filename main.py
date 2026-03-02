@@ -1,20 +1,24 @@
 import csv
+import json
 import time
 import pandas as pd
 from jobspy import scrape_jobs
 
-search_terms = ["data engineer", "analytics engineer", "data pipeline"]
+with open("config.json", "r") as f:
+    config = json.load(f)
+
+search_terms = config["search_terms"]
 
 all_jobs = []
 for term in search_terms:
     jobs = scrape_jobs(
-        site_name=["indeed", "linkedin", "zip_recruiter", "google", "glassdoor"],
+        site_name=config["site_name"],
         search_term=term,
-        google_search_term=f"{term} jobs near Vancouver, BC since yesterday",
-        location="Vancouver",
-        results_wanted=40,
-        hours_old=72,
-        country_indeed='Canada',
+        google_search_term=f"{term} jobs near {config['location']} since yesterday",
+        location=config["location"],
+        results_wanted=config["results_wanted"],
+        hours_old=config["hours_old"],
+        country_indeed=config["country_indeed"],
         linkedin_fetch_description=True,
     )
     all_jobs.append(jobs)
