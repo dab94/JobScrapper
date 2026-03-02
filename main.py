@@ -1,4 +1,5 @@
 import csv
+import time
 import pandas as pd
 from jobspy import scrape_jobs
 
@@ -18,6 +19,8 @@ for term in search_terms:
     )
     all_jobs.append(jobs)
     print(f"[{term}] Found {len(jobs)} jobs")
+
+    time.sleep(15)  # Sleep to avoid hitting rate limits
 
 combined = pd.concat(all_jobs, ignore_index=True).drop_duplicates(subset=["job_url"])
 print(f"\nTotal unique jobs: {len(combined)}")
