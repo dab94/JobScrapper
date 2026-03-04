@@ -27,6 +27,28 @@ for term in search_terms:
     time.sleep(15)  # Sleep to avoid hitting rate limits
 
 combined = pd.concat(all_jobs, ignore_index=True).drop_duplicates(subset=["job_url"])
-print(f"\nTotal unique jobs: {len(combined)}")
 
-combined.to_csv("jobs.csv", quoting=csv.QUOTE_NONNUMERIC, escapechar="\\", index=False)
+# Keyword pre-filter: drop jobs with no relevant tech in title or description
+KEYWORDS = [
+    "python", "sql", "azure", "databricks", "aws", "gcp", "spark",
+    "data engineer", "etl", "elt", "pipeline", "kafka", "airflow",
+    "dbt", "data warehouse", "bigquery", "snowflake", "terraform",
+    "pyspark", "data architect", "data platform", "analytics engineer",
+    "power bi", "synapse", "fabric",
+]
+
+def has_keyword(row):
+    text = (str(row.get("title", "")) + " " + str(row.get("description", ""))).lower()
+    return any(kw in text for kw in KEYWORDS)
+
+combined_desc =combined[
+    combined["description"].notna()
+    & (combined["description"].str.strip() != "")
+].copy()
+
+combined_desc = combined_desc[combined_desc.apply(has_keyword, axis=1)].copy()
+
+print(f"\nTotal unique jobs: {len(combined_desc)}")
+
+
+combined_desc.to_csv("jobs.csv", quoting=csv.QUOTE_NONNUMERIC, escapechar="\\", index=False)

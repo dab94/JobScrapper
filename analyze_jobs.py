@@ -35,23 +35,6 @@ jobs_with_desc = jobs_df[
     & (jobs_df["description"].str.strip() != "")
 ].copy()
 
-# Keyword pre-filter: drop jobs with no relevant tech in title or description
-KEYWORDS = [
-    "python", "sql", "azure", "databricks", "aws", "gcp", "spark",
-    "data engineer", "etl", "elt", "pipeline", "kafka", "airflow",
-    "dbt", "data warehouse", "bigquery", "snowflake", "terraform",
-    "pyspark", "data architect", "data platform", "analytics engineer",
-    "power bi", "synapse", "fabric",
-]
-
-def has_keyword(row):
-    text = (str(row.get("title", "")) + " " + str(row.get("description", ""))).lower()
-    return any(kw in text for kw in KEYWORDS)
-
-before = len(jobs_with_desc)
-jobs_with_desc = jobs_with_desc[jobs_with_desc.apply(has_keyword, axis=1)].copy()
-print(f"Loaded {len(jobs_df)} jobs. After keyword filter: {len(jobs_with_desc)} relevant (removed {before - len(jobs_with_desc)})")
-
 # -- Phase 1: Score jobs in batches of BATCH_SIZE -----------------------------
 SCORE_SYSTEM = f"""You are a career advisor helping a senior data engineer find the best job matches.
 Here is the candidate's complete career profile:
@@ -158,4 +141,67 @@ top10 = jobs_scored[["title", "company", "match_score"]].head(10)
 print(top10.to_string(index=False))
 print("\nAll results saved to analyzed_jobs.csv")
 
+# -- Phase 2: Generate tailored CVs for top N ---------------------------------
+top_jobs = jobs_scored[jobs_scored["description"].notna()].head(top_n)
+os.makedirs("output", exist_ok=True)
 
+CV_SYSTEM = f"""You are an expert resume writer specialising in data engineering roles.
+
+Here is the candidate's complete career profile:
+
+{career_doc}
+
+Here is their current one-page LaTeX resume:
+
+{resume_tex}
+
+When asked to tailor the resume for a job:
+1. Keep the exact LaTeX structure, packages, and formatting
+2. Reorder or rephrase bullet points to best match the job requirements and keywords
+3. Prioritise experience and technologies the job description emphasises
+4. Return ONLY the complete modified LaTeX content with no explanations or markdown code fences"""
+
+cv_config = types.GenerateContentConfig(system_instruction=CV_SYSTEM)
+
+print(f"\nPhase 2: Generating {top_n} tailored CVs")
+
+for i, (idx, row) in enumerate(top_jobs.iterrows()):
+    title = str(row.get("title", "job"))
+    company = str(row.get("company", "company"))
+
+    title_slug = re.sub(r"[^a-z0-9]+", "_", title.lower())[:30].strip("_")
+    company_slug = re.sub(r"[^a-z0-9]+", "_", company.lower())[:20].strip("_")
+    filename = f"output/cv_{company_slug}_{title_slug}.tex"
+
+    print(f"  [{i+1}/{top_n}] {title} @ {company} -> {filename}")
+
+    prompt = (
+        f"Tailor the resume for this job:\n\n"
+        f"Job Title: {title}\n"
+        f"Company: {company}\n"
+        f"Match Score: {row.get('match_score', 'N/A')}/10\n"
+        f"Key tip: {row.get('cv_tip', '')}\n\n"
+        f"Job Description:\n{str(row['description'])[:4000]}\n\n"
+        "Return the complete modified LaTeX file."
+    )
+
+    try:
+        response = client.models.generate_content(
+            model=MODEL,
+            contents=prompt,
+            config=cv_config,
+        )
+        tex_content = response.text.strip()
+        tex_content = re.sub(r"^```(?:latex|tex)?\n?", "", tex_content)
+        tex_content = re.sub(r"\n?```$", "", tex_content).strip()
+        with open(filename, "w", encoding="utf-8") as f:
+            f.write(tex_content)
+    except Exception as e:
+        print(f"    Error: {e}")
+
+    if i < top_n - 1:
+        time.sleep(6)
+
+print("\nDone.")
+print("  analyzed_jobs.csv - all jobs ranked by match score")
+print(f"  output/           - {top_n} tailored LaTeX CVs")
