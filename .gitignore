@@ -3,3 +3,5 @@ config.json
 master_career_document.md
 resume.tex
 .vscode/
+job_match_analysis*
+*.ipynb
