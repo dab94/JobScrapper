@@ -5,18 +5,17 @@ import re
 import time
 
 import pandas as pd
-from google import genai
-from google.genai import types
+import anthropic
 
 # -- Config -------------------------------------------------------------------
 with open("config.json") as f:
     config = json.load(f)
 
-api_key = config.get("GEMINI_API_KEY")
+api_key = config.get("ANTHROPIC_API_KEY")
 if not api_key:
-    raise ValueError("GEMINI_API_KEY not found in config.json")
+    raise ValueError("ANTHROPIC_API_KEY not found in config.json")
 
-client = genai.Client(api_key=api_key)
+client = anthropic.Anthropic(api_key=api_key)
 
 with open(config["MASTER_CARRER_DOC"], encoding="utf-8") as f:
     career_doc = f.read()
@@ -25,11 +24,11 @@ with open("resume.tex", encoding="utf-8") as f:
     resume_tex = f.read()
 
 top_n = config.get("top_n_cv", 5)
-MODEL = "gemini-2.5-flash-lite"
+MODEL = "claude-opus-4-6"
 BATCH_SIZE = 5
 
 # -- Load jobs ----------------------------------------------------------------
-jobs_df = pd.read_csv("jobs.csv")
+jobs_df = pd.read_csv("jobs_cleaned.csv")
 jobs_with_desc = jobs_df[
     jobs_df["description"].notna()
     & (jobs_df["description"].str.strip() != "")
@@ -49,10 +48,6 @@ Each object must have exactly these fields:
 - match_rationale: string - 2-3 sentences explaining the score
 - cv_tip: string - specific advice on what to highlight in the CV for this job"""
 
-score_config = types.GenerateContentConfig(
-    system_instruction=SCORE_SYSTEM,
-    response_mime_type="application/json",
-)
 
 rows = list(jobs_with_desc.iterrows())
 batches = [rows[i:i + BATCH_SIZE] for i in range(0, len(rows), BATCH_SIZE)]
@@ -81,12 +76,18 @@ for b, batch in enumerate(batches):
     )
 
     try:
-        response = client.models.generate_content(
+        with client.messages.stream(
             model=MODEL,
-            contents=prompt,
-            config=score_config,
-        )
-        results = json.loads(response.text)
+            max_tokens=4096,
+            thinking={"type": "adaptive"},
+            system=SCORE_SYSTEM,
+            messages=[{"role": "user", "content": prompt}],
+        ) as stream:
+            response = stream.get_final_message()
+        text = next(b.text for b in response.content if b.type == "text")
+        text = re.sub(r"^```(?:json)?\s*", "", text.strip())
+        text = re.sub(r"\s*```$", "", text).strip()
+        results = json.loads(text)
         if not isinstance(results, list):
             results = [results]
     except Exception as e:
@@ -161,7 +162,6 @@ When asked to tailor the resume for a job:
 3. Prioritise experience and technologies the job description emphasises
 4. Return ONLY the complete modified LaTeX content with no explanations or markdown code fences"""
 
-cv_config = types.GenerateContentConfig(system_instruction=CV_SYSTEM)
 
 print(f"\nPhase 2: Generating {top_n} tailored CVs")
 
@@ -186,12 +186,15 @@ for i, (idx, row) in enumerate(top_jobs.iterrows()):
     )
 
     try:
-        response = client.models.generate_content(
+        with client.messages.stream(
             model=MODEL,
-            contents=prompt,
-            config=cv_config,
-        )
-        tex_content = response.text.strip()
+            max_tokens=8192,
+            thinking={"type": "adaptive"},
+            system=CV_SYSTEM,
+            messages=[{"role": "user", "content": prompt}],
+        ) as stream:
+            response = stream.get_final_message()
+        tex_content = next(b.text for b in response.content if b.type == "text").strip()
         tex_content = re.sub(r"^```(?:latex|tex)?\n?", "", tex_content)
         tex_content = re.sub(r"\n?```$", "", tex_content).strip()
         with open(filename, "w", encoding="utf-8") as f:
