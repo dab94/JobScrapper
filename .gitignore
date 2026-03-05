@@ -5,3 +5,4 @@ resume.tex
 .vscode/
 job_match_analysis*
 *.ipynb
+output/
