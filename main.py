@@ -50,5 +50,9 @@ combined_desc = combined_desc[combined_desc.apply(has_keyword, axis=1)].copy()
 
 print(f"\nTotal unique jobs: {len(combined_desc)}")
 
+previous_jobs = pd.read_csv("jobs.csv")
+
+combined_desc = pd.concat([previous_jobs, combined_desc], ignore_index=True).drop_duplicates(subset=["job_url"])
+combined_desc["date_scraped"] = pd.to_datetime("today").strftime("%Y-%m-%d")
 
 combined_desc.to_csv("jobs.csv", quoting=csv.QUOTE_NONNUMERIC, escapechar="\\", index=False)
