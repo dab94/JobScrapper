@@ -1,4 +1,5 @@
 *.csv
+*.xlsx
 config.json
 master_career_document.md
 resume.tex
