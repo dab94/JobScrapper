@@ -29,13 +29,14 @@ for term in search_terms:
 combined = pd.concat(all_jobs, ignore_index=True).drop_duplicates(subset=["job_url"])
 
 # Keyword pre-filter: drop jobs with no relevant tech in title or description
-KEYWORDS = [
-    "python", "sql", "azure", "databricks", "aws", "gcp", "spark",
-    "data engineer", "etl", "elt", "pipeline", "kafka", "airflow",
-    "dbt", "data warehouse", "bigquery", "snowflake", "terraform",
-    "pyspark", "data architect", "data platform", "analytics engineer",
-    "power bi", "synapse", "fabric",
-]
+KEYWORDS = config["filter_keywords"]
+# [
+#     "python", "sql", "azure", "databricks", "aws", "gcp", "spark",
+#     "data engineer", "etl", "elt", "pipeline", "kafka", "airflow",
+#     "dbt", "data warehouse", "bigquery", "snowflake", "terraform",
+#     "pyspark", "data architect", "data platform", "analytics engineer",
+#     "power bi", "synapse", "fabric",
+# ]
 
 def has_keyword(row):
     text = (str(row.get("title", "")) + " " + str(row.get("description", ""))).lower()
@@ -49,10 +50,15 @@ combined_desc =combined[
 combined_desc = combined_desc[combined_desc.apply(has_keyword, axis=1)].copy()
 
 print(f"\nTotal unique jobs: {len(combined_desc)}")
-
-previous_jobs = pd.read_csv("jobs.csv")
-
-combined_desc = pd.concat([previous_jobs, combined_desc], ignore_index=True).drop_duplicates(subset=["job_url"])
 combined_desc["date_scraped"] = pd.to_datetime("today").strftime("%Y-%m-%d")
 
+# previous_jobs = pd.read_csv("jobs.csv")
+
+# combined_desc = pd.concat([previous_jobs, combined_desc], ignore_index=True).drop_duplicates(subset=["job_url"])
+
 combined_desc.to_csv("jobs.csv", quoting=csv.QUOTE_NONNUMERIC, escapechar="\\", index=False)
+
+cleaned = combined_desc[["id", "job_url", "title", "job_level", "job_function", "description","date_scraped"]].copy()
+
+cleaned.to_csv("jobs_cleaned.csv", quoting=csv.QUOTE_NONNUMERIC, escapechar="\\", index=False)
+
