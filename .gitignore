@@ -1,9 +1,12 @@
 *.csv
 *.xlsx
 config.json
+scores.json
+CLAUDE.MD
 master_career_document.md
 resume.tex
 .vscode/
 job_match_analysis*
 *.ipynb
 output/
+prompts/

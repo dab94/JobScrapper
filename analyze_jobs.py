@@ -1,210 +1,221 @@
+"""Prepare a Claude-Code-driven scoring request and ingest the response.
+
+The old version called the Anthropic API directly in batches of 5. This
+version splits the flow in two so the scoring step runs on the user's
+Claude Code subscription instead:
+
+    python analyze_jobs.py prepare              # bundles jobs + rubric
+    /score-jobs   (inside Claude Code)          # produces prompts/scores.json
+    python analyze_jobs.py ingest prompts/scores.json
+"""
+import argparse
 import csv
 import json
-import os
-import re
-import time
+from pathlib import Path
 
 import pandas as pd
-import anthropic
 
-# -- Config -------------------------------------------------------------------
-with open("config.json") as f:
-    config = json.load(f)
+ROOT = Path(__file__).resolve().parent
+JOBS_CSV = ROOT / "jobs_cleaned.csv"
+PROFILE_MD = ROOT / "scoring_profile.md"
+PROMPTS_DIR = ROOT / "prompts"
+PROMPT_FILE = PROMPTS_DIR / "score_request.md"
+INDEX_FILE = PROMPTS_DIR / "jobs_index.json"
+ANALYZED_CSV = ROOT / "analyzed_jobs.csv"
+TOP_MATCHES_CSV = ROOT / "top_matches.csv"
+SCORES_JSON = ROOT / "scores.json"
+OUTPUT_DIR = ROOT / "output"
 
-api_key = config.get("ANTHROPIC_API_KEY")
-if not api_key:
-    raise ValueError("ANTHROPIC_API_KEY not found in config.json")
-
-client = anthropic.Anthropic(api_key=api_key)
-
-with open(config["MASTER_CARRER_DOC"], encoding="utf-8") as f:
-    career_doc = f.read()
-
-with open("resume.tex", encoding="utf-8") as f:
-    resume_tex = f.read()
-
-top_n = config.get("top_n_cv", 5)
-MODEL = "claude-opus-4-6"
-BATCH_SIZE = 5
-
-# -- Load jobs ----------------------------------------------------------------
-jobs_df = pd.read_csv("jobs_cleaned.csv")
-jobs_with_desc = jobs_df[
-    jobs_df["description"].notna()
-    & (jobs_df["description"].str.strip() != "")
-].copy()
-
-# -- Phase 1: Score jobs in batches of BATCH_SIZE -----------------------------
-SCORE_SYSTEM = f"""You are a career advisor helping a senior data engineer find the best job matches.
-Here is the candidate's complete career profile:
-
-{career_doc}
-
-You will receive a list of jobs. Return a JSON array with one object per job, in the same order.
-Each object must have exactly these fields:
-- match_score: integer from 1 to 10 (10 = perfect match)
-- matching_skills: list of strings - skills the candidate has that match the job
-- missing_skills: list of strings - skills the job requires that the candidate lacks
-- match_rationale: string - 2-3 sentences explaining the score
-- cv_tip: string - specific advice on what to highlight in the CV for this job"""
+SCORE_FIELDS = [
+    "match_score",
+    "matching_skills",
+    "missing_skills",
+    "match_rationale",
+    "cv_tip",
+    "cap_reason",
+    "recommended_cv",
+]
+TOP_N_FOR_CV_MATCH = 20
 
 
-rows = list(jobs_with_desc.iterrows())
-batches = [rows[i:i + BATCH_SIZE] for i in range(0, len(rows), BATCH_SIZE)]
-total_batches = len(batches)
+def cmd_prepare() -> None:
+    if not JOBS_CSV.exists():
+        raise SystemExit(f"{JOBS_CSV} not found — run main.py first.")
+    if not PROFILE_MD.exists():
+        raise SystemExit(f"{PROFILE_MD} not found.")
 
-print(f"\nPhase 1: Scoring {len(jobs_with_desc)} jobs in {total_batches} batches of {BATCH_SIZE}")
+    jobs = pd.read_csv(JOBS_CSV)
+    profile = PROFILE_MD.read_text(encoding="utf-8")
+    cvs = sorted(p.stem for p in OUTPUT_DIR.glob("*.tex")) if OUTPUT_DIR.exists() else []
 
-score_results = []
+    PROMPTS_DIR.mkdir(exist_ok=True)
 
-for b, batch in enumerate(batches):
-    print(f"  Batch [{b+1}/{total_batches}]")
+    index = [
+        {
+            "n": i + 1,
+            "id": row["id"],
+            "title": row.get("title", ""),
+            "job_url": row.get("job_url", ""),
+        }
+        for i, (_, row) in enumerate(jobs.iterrows())
+    ]
+    INDEX_FILE.write_text(json.dumps(index, indent=2), encoding="utf-8")
 
-    batch_text = ""
-    for j, (idx, row) in enumerate(batch):
-        batch_text += (
-            f"\nJob {j+1}:\n"
-            f"Title: {row.get('title', 'N/A')}\n"
-            f"Company: {row.get('company', 'N/A')}\n"
-            f"Description:\n{str(row['description'])[:1500]}\n"
+    parts = [
+        "# Job Scoring Request",
+        "",
+        "You are scoring jobs for Diego Andres Beltran, a senior data engineer + MBA candidate based in Vancouver, BC.",
+        "Apply the scoring profile below strictly. Read the full rubric first.",
+        "",
+        "---",
+        "",
+        profile.strip(),
+        "",
+        "---",
+        "",
+        "## Instructions",
+        "",
+        "1. Score every job below in the order given.",
+        "2. For each job, walk the rubric in this order: `eligibility_hard_fails` → `anti_roles` → `stack_hard_caps` → fit anchors → `bonus_keywords` (with the +1/+2 cap rule).",
+        "3. When a cap rule applies, set `cap_reason` to the rule name (e.g. `\"stack_hard_caps: .NET\"`, `\"anti_roles: manufacturing\"`).",
+        "4. `match_rationale` should reference concrete JD details (tools named, location, seniority signals) — not the rubric itself.",
+        "5. `cv_tip` should be one sentence, role-specific.",
+        "6. After scoring, take the top "
+        + str(TOP_N_FOR_CV_MATCH)
+        + " jobs by `match_score` and pick the single best CV from the `available_cvs` list for each. Set `recommended_cv` on those jobs only; leave it `null` everywhere else.",
+        "7. Output ONLY a JSON object matching `output_format` below. No commentary, no Markdown fences.",
+        "",
+        "## available_cvs",
+        "",
+        json.dumps(cvs, indent=2) if cvs else "[]  (no CVs in output/ yet — leave recommended_cv null for all jobs)",
+        "",
+        "## output_format",
+        "",
+        "```json",
+        "{",
+        '  "scores": [',
+        "    { /* one object per job, schema as in scoring_profile.md output_schema */ },",
+        "    ...",
+        "  ]",
+        "}",
+        "```",
+        "",
+        "Save the output to `prompts/scores.json`.",
+        "",
+        "---",
+        "",
+        f"## Jobs ({len(jobs)} total)",
+        "",
+    ]
+
+    for i, (_, row) in enumerate(jobs.iterrows()):
+        parts.append(f"### Job {i + 1}")
+        parts.append("")
+        parts.append(f"- **id**: {row['id']}")
+        parts.append(f"- **title**: {row.get('title', '')}")
+        parts.append(f"- **job_level**: {row.get('job_level', '') or 'n/a'}")
+        parts.append(f"- **job_function**: {row.get('job_function', '') or 'n/a'}")
+        parts.append("")
+        parts.append("**description**:")
+        parts.append("")
+        parts.append(str(row.get("description", "")).strip())
+        parts.append("")
+        parts.append("---")
+        parts.append("")
+
+    PROMPT_FILE.write_text("\n".join(parts), encoding="utf-8")
+
+    print(f"Wrote {PROMPT_FILE.relative_to(ROOT)} ({len(jobs)} jobs)")
+    print(f"Wrote {INDEX_FILE.relative_to(ROOT)}")
+    print(f"\nNext: run /score-jobs in Claude Code, then:")
+    print(f"  python analyze_jobs.py ingest prompts/scores.json")
+
+
+def _normalize_list(v) -> str:
+    if isinstance(v, list):
+        return ", ".join(str(x) for x in v)
+    return str(v) if v is not None else ""
+
+
+def cmd_ingest(scores_path: Path) -> None:
+    if not scores_path.exists():
+        raise SystemExit(f"{scores_path} not found.")
+    if not INDEX_FILE.exists():
+        raise SystemExit(f"{INDEX_FILE} not found — run prepare first.")
+    if not JOBS_CSV.exists():
+        raise SystemExit(f"{JOBS_CSV} not found.")
+
+    payload = json.loads(scores_path.read_text(encoding="utf-8"))
+    scores = payload.get("scores") if isinstance(payload, dict) else payload
+    if not isinstance(scores, list):
+        raise SystemExit("Scores file must be a JSON array or {\"scores\": [...]}.")
+
+    index = json.loads(INDEX_FILE.read_text(encoding="utf-8"))
+    if len(scores) != len(index):
+        raise SystemExit(
+            f"Score count mismatch: index has {len(index)} entries, scores has {len(scores)}."
         )
 
-    prompt = (
-        f"Score these {len(batch)} jobs. "
-        f"Return a JSON array with exactly {len(batch)} objects in the same order.\n"
-        + batch_text
-    )
+    required = {"match_score", "matching_skills", "missing_skills", "match_rationale", "cv_tip"}
+    for i, s in enumerate(scores):
+        missing = required - set(s.keys())
+        if missing:
+            raise SystemExit(f"Job {i + 1} missing required fields: {sorted(missing)}")
+        ms = s["match_score"]
+        if not isinstance(ms, int) or not 1 <= ms <= 10:
+            raise SystemExit(f"Job {i + 1} match_score must be int 1-10, got {ms!r}")
 
-    try:
-        with client.messages.stream(
-            model=MODEL,
-            max_tokens=4096,
-            thinking={"type": "adaptive"},
-            system=SCORE_SYSTEM,
-            messages=[{"role": "user", "content": prompt}],
-        ) as stream:
-            response = stream.get_final_message()
-        text = next(b.text for b in response.content if b.type == "text")
-        text = re.sub(r"^```(?:json)?\s*", "", text.strip())
-        text = re.sub(r"\s*```$", "", text).strip()
-        results = json.loads(text)
-        if not isinstance(results, list):
-            results = [results]
-    except Exception as e:
-        print(f"    Error: {e}")
-        results = []
+    jobs_df = pd.read_csv(JOBS_CSV)
+    if len(jobs_df) != len(scores):
+        raise SystemExit(
+            f"jobs_cleaned.csv has {len(jobs_df)} rows but scores has {len(scores)}."
+        )
 
-    # Pad with error entries if the model returned fewer results than expected
-    while len(results) < len(batch):
-        results.append({
-            "match_score": 0,
-            "matching_skills": [],
-            "missing_skills": [],
-            "match_rationale": "No result returned for this job.",
-            "cv_tip": "",
-        })
+    score_rows = []
+    for entry, s in zip(index, scores):
+        row = {
+            "id": entry["id"],
+            "match_score": s["match_score"],
+            "matching_skills": _normalize_list(s.get("matching_skills")),
+            "missing_skills": _normalize_list(s.get("missing_skills")),
+            "match_rationale": s.get("match_rationale", ""),
+            "cv_tip": s.get("cv_tip", ""),
+            "cap_reason": s.get("cap_reason") or "",
+            "recommended_cv": s.get("recommended_cv") or "",
+        }
+        score_rows.append(row)
+    score_df = pd.DataFrame(score_rows).set_index("id")
 
-    for (idx, _), result in zip(batch, results):
-        result["_idx"] = idx
-        score_results.append(result)
+    merged = jobs_df.set_index("id").join(score_df, how="left").reset_index()
+    merged.sort_values("match_score", ascending=False, na_position="last", inplace=True)
+    merged.dropna(axis="columns", how="all", inplace=True)
 
-    if b < total_batches - 1:
-        time.sleep(6)
+    merged.to_csv(ANALYZED_CSV, quoting=csv.QUOTE_NONNUMERIC, escapechar="\\", index=False)
+    top = merged[merged["match_score"] >= 6]
+    top.to_csv(TOP_MATCHES_CSV, quoting=csv.QUOTE_NONNUMERIC, escapechar="\\", index=False)
 
-# -- Merge scores into DataFrame ----------------------------------------------
-score_df = pd.DataFrame(score_results).set_index("_idx")
+    SCORES_JSON.write_text(json.dumps(scores, indent=2), encoding="utf-8")
 
-score_df["matching_skills"] = score_df["matching_skills"].apply(
-    lambda x: ", ".join(x) if isinstance(x, list) else str(x)
-)
-score_df["missing_skills"] = score_df["missing_skills"].apply(
-    lambda x: ", ".join(x) if isinstance(x, list) else str(x)
-)
-
-score_cols = ["match_score", "matching_skills", "missing_skills", "match_rationale", "cv_tip"]
-jobs_with_desc = jobs_with_desc.join(score_df[score_cols])
-
-for col in score_cols:
-    jobs_df[col] = None
-jobs_df.update(jobs_with_desc[score_cols])
-
-jobs_scored = jobs_df.sort_values("match_score", ascending=False, na_position="last")
-jobs_scored.dropna(axis='columns', how='all', inplace=True)
-jobs_scored.to_csv(
-    "analyzed_jobs.csv",
-    quoting=csv.QUOTE_NONNUMERIC,
-    escapechar="\\",
-    index=False,
-)
-
-print("\nTop 10 matches:")
-top10 = jobs_scored[["title", "company", "match_score"]].head(10)
-print(top10.to_string(index=False))
-print("\nAll results saved to analyzed_jobs.csv")
-
-# -- Phase 2: Generate tailored CVs for top N ---------------------------------
-top_jobs = jobs_scored[jobs_scored["description"].notna()].head(top_n)
-os.makedirs("output", exist_ok=True)
-
-CV_SYSTEM = f"""You are an expert resume writer specialising in data engineering roles.
-
-Here is the candidate's complete career profile:
-
-{career_doc}
-
-Here is their current one-page LaTeX resume:
-
-{resume_tex}
-
-When asked to tailor the resume for a job:
-1. Keep the exact LaTeX structure, packages, and formatting
-2. Reorder or rephrase bullet points to best match the job requirements and keywords
-3. Prioritise experience and technologies the job description emphasises
-4. Return ONLY the complete modified LaTeX content with no explanations or markdown code fences"""
+    print(f"Wrote {ANALYZED_CSV.name}  ({len(merged)} rows)")
+    print(f"Wrote {TOP_MATCHES_CSV.name}  ({len(top)} rows, score >= 6)")
+    print(f"Wrote {SCORES_JSON.name}")
+    print("\nTop 10:")
+    print(merged[["title", "match_score"]].head(10).to_string(index=False))
 
 
-print(f"\nPhase 2: Generating {top_n} tailored CVs")
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    sub = parser.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("prepare", help="Bundle jobs_cleaned.csv + scoring_profile.md into a Claude Code prompt")
+    ing = sub.add_parser("ingest", help="Read scores JSON and write analyzed_jobs.csv + top_matches.csv")
+    ing.add_argument("scores", type=Path, help="Path to scores JSON produced by /score-jobs")
+    args = parser.parse_args()
 
-for i, (idx, row) in enumerate(top_jobs.iterrows()):
-    title = str(row.get("title", "job"))
-    company = str(row.get("company", "company"))
+    if args.cmd == "prepare":
+        cmd_prepare()
+    elif args.cmd == "ingest":
+        cmd_ingest(args.scores)
 
-    title_slug = re.sub(r"[^a-z0-9]+", "_", title.lower())[:30].strip("_")
-    company_slug = re.sub(r"[^a-z0-9]+", "_", company.lower())[:20].strip("_")
-    filename = f"output/cv_{company_slug}_{title_slug}.tex"
 
-    print(f"  [{i+1}/{top_n}] {title} @ {company} -> {filename}")
-
-    prompt = (
-        f"Tailor the resume for this job:\n\n"
-        f"Job Title: {title}\n"
-        f"Company: {company}\n"
-        f"Match Score: {row.get('match_score', 'N/A')}/10\n"
-        f"Key tip: {row.get('cv_tip', '')}\n\n"
-        f"Job Description:\n{str(row['description'])[:4000]}\n\n"
-        "Return the complete modified LaTeX file."
-    )
-
-    try:
-        with client.messages.stream(
-            model=MODEL,
-            max_tokens=8192,
-            thinking={"type": "adaptive"},
-            system=CV_SYSTEM,
-            messages=[{"role": "user", "content": prompt}],
-        ) as stream:
-            response = stream.get_final_message()
-        tex_content = next(b.text for b in response.content if b.type == "text").strip()
-        tex_content = re.sub(r"^```(?:latex|tex)?\n?", "", tex_content)
-        tex_content = re.sub(r"\n?```$", "", tex_content).strip()
-        with open(filename, "w", encoding="utf-8") as f:
-            f.write(tex_content)
-    except Exception as e:
-        print(f"    Error: {e}")
-
-    if i < top_n - 1:
-        time.sleep(6)
-
-print("\nDone.")
-print("  analyzed_jobs.csv - all jobs ranked by match score")
-print(f"  output/           - {top_n} tailored LaTeX CVs")
+if __name__ == "__main__":
+    main()
