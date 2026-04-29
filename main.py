@@ -1,10 +1,16 @@
 import csv
 import json
 import time
+from pathlib import Path
+
 import pandas as pd
 from jobspy import scrape_jobs
 
-with open("config.json", "r") as f:
+ROOT = Path(__file__).resolve().parent
+DATA_DIR = ROOT / "data"
+DATA_DIR.mkdir(exist_ok=True)
+
+with open(ROOT / "config" / "config.json", "r") as f:
     config = json.load(f)
 
 search_terms = config["search_terms"]
@@ -56,9 +62,9 @@ combined_desc["date_scraped"] = pd.to_datetime("today").strftime("%Y-%m-%d")
 
 # combined_desc = pd.concat([previous_jobs, combined_desc], ignore_index=True).drop_duplicates(subset=["job_url"])
 
-combined_desc.to_csv("jobs.csv", quoting=csv.QUOTE_NONNUMERIC, escapechar="\\", index=False)
+combined_desc.to_csv(DATA_DIR / "jobs.csv", quoting=csv.QUOTE_NONNUMERIC, escapechar="\\", index=False)
 
 cleaned = combined_desc[["id", "job_url", "title", "job_level", "job_function", "description","date_scraped"]].copy()
 
-cleaned.to_csv("jobs_cleaned.csv", quoting=csv.QUOTE_NONNUMERIC, escapechar="\\", index=False)
+cleaned.to_csv(DATA_DIR / "jobs_cleaned.csv", quoting=csv.QUOTE_NONNUMERIC, escapechar="\\", index=False)
 

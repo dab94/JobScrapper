@@ -5,8 +5,8 @@ version splits the flow in two so the scoring step runs on the user's
 Claude Code subscription instead:
 
     python analyze_jobs.py prepare              # bundles jobs + rubric
-    /score-jobs   (inside Claude Code)          # produces prompts/scores.json
-    python analyze_jobs.py ingest prompts/scores.json
+    /score-jobs   (inside Claude Code)          # produces data/prompts/scores.json
+    python analyze_jobs.py ingest data/prompts/scores.json
 """
 import argparse
 import csv
@@ -16,14 +16,15 @@ from pathlib import Path
 import pandas as pd
 
 ROOT = Path(__file__).resolve().parent
-JOBS_CSV = ROOT / "jobs_cleaned.csv"
-PROFILE_MD = ROOT / "scoring_profile.md"
-PROMPTS_DIR = ROOT / "prompts"
+DATA_DIR = ROOT / "data"
+JOBS_CSV = DATA_DIR / "jobs_cleaned.csv"
+PROFILE_MD = ROOT / "config" / "scoring_profile.md"
+PROMPTS_DIR = DATA_DIR / "prompts"
 PROMPT_FILE = PROMPTS_DIR / "score_request.md"
 INDEX_FILE = PROMPTS_DIR / "jobs_index.json"
-ANALYZED_CSV = ROOT / "analyzed_jobs.csv"
-TOP_MATCHES_CSV = ROOT / "top_matches.csv"
-SCORES_JSON = ROOT / "scores.json"
+ANALYZED_CSV = DATA_DIR / "analyzed_jobs.csv"
+TOP_MATCHES_CSV = DATA_DIR / "top_matches.csv"
+SCORES_JSON = DATA_DIR / "scores.json"
 OUTPUT_DIR = ROOT / "output"
 
 SCORE_FIELDS = [
@@ -128,7 +129,7 @@ def cmd_prepare() -> None:
     print(f"Wrote {PROMPT_FILE.relative_to(ROOT)} ({len(jobs)} jobs)")
     print(f"Wrote {INDEX_FILE.relative_to(ROOT)}")
     print(f"\nNext: run /score-jobs in Claude Code, then:")
-    print(f"  python analyze_jobs.py ingest prompts/scores.json")
+    print(f"  python analyze_jobs.py ingest data/prompts/scores.json")
 
 
 def _normalize_list(v) -> str:

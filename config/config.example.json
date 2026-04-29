@@ -1,0 +1,18 @@
+{
+    "search_terms": ["Senior Data Engineer", "Data Architect", "Analytics Engineer"],
+    "site_name": ["indeed", "linkedin"],
+    "location": "Vancouver",
+    "country_indeed": "Canada",
+    "results_wanted": 20,
+    "hours_old": 36,
+    "MASTER_CARRER_DOC": "master_career_document.md",
+    "filter_keywords": [
+        "python", "sql", "azure", "databricks", "aws", "gcp", "spark",
+        "data engineer", "etl", "elt", "pipeline", "kafka", "airflow",
+        "dbt", "data warehouse", "bigquery", "snowflake", "terraform",
+        "pyspark", "data architect", "data platform", "analytics engineer",
+        "power bi", "synapse", "fabric"
+    ],
+    "num_cv_archetypes": 3,
+    "top_n_cv": 5
+}

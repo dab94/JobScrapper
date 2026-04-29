@@ -12,11 +12,11 @@ Run:
 python analyze_jobs.py prepare
 ```
 
-This writes `prompts/score_request.md` (the rubric + every job from `jobs_cleaned.csv`) and `prompts/jobs_index.json` (a 1-based index mapping job number → CSV `id`). If this command fails, stop and surface the error to the user.
+This writes `data/prompts/score_request.md` (the rubric + every job from `data/jobs_cleaned.csv`) and `data/prompts/jobs_index.json` (a 1-based index mapping job number → CSV `id`). If this command fails, stop and surface the error to the user.
 
 ## Step 2 — Score the jobs
 
-Read `prompts/score_request.md` in full. Apply the rubric strictly:
+Read `data/prompts/score_request.md` in full. Apply the rubric strictly:
 
 1. Walk each job in order.
 2. For each job, check `eligibility_hard_fails` → `anti_roles` → `stack_hard_caps`. If any apply, set `cap_reason` to the rule name and cap `match_score` accordingly.
@@ -39,20 +39,20 @@ Build a single JSON object of the form:
 
 The array MUST contain exactly one entry per job, in the same order as the prompt. Each entry MUST include all seven fields (`cap_reason` and `recommended_cv` may be `null`).
 
-Write the JSON to `prompts/scores.json`. Do not include any prose, code fences, or commentary — the file must be parseable JSON.
+Write the JSON to `data/prompts/scores.json`. Do not include any prose, code fences, or commentary — the file must be parseable JSON.
 
 ## Step 3 — Ingest the scores
 
 Run:
 
 ```
-python analyze_jobs.py ingest prompts/scores.json
+python analyze_jobs.py ingest data/prompts/scores.json
 ```
 
-This validates the schema, joins the scores back to `jobs_cleaned.csv`, and writes `analyzed_jobs.csv`, `top_matches.csv`, and `scores.json`. The script will fail loudly if the schema is wrong — fix the JSON and re-run. Surface the printed top-10 summary to the user.
+This validates the schema, joins the scores back to `data/jobs_cleaned.csv`, and writes `data/analyzed_jobs.csv`, `data/top_matches.csv`, and `data/scores.json`. The script will fail loudly if the schema is wrong — fix the JSON and re-run. Surface the printed top-10 summary to the user.
 
 ## Notes
 
-- Do not modify `master_career_document.md`, `scoring_profile.md`, or `analyze_jobs.py` while running this command.
-- If `prompts/score_request.md` is large, that is expected — read it once and score in a single pass rather than chunking, so calibration stays consistent across jobs.
+- Do not modify `master_career_document.md`, `config/scoring_profile.md`, or `analyze_jobs.py` while running this command.
+- If `data/prompts/score_request.md` is large, that is expected — read it once and score in a single pass rather than chunking, so calibration stays consistent across jobs.
 - If a job description is ambiguous about its primary stack, prefer the lower score and explain the uncertainty in `match_rationale`.

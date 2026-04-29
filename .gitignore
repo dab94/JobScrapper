@@ -1,12 +1,26 @@
-*.csv
-*.xlsx
-config.json
-scores.json
-CLAUDE.MD
+# ── Personal configuration (copy *.example.* templates to create these) ───────
+config/config.json
+config/scoring_profile.md
+
+# ── Personal documents ─────────────────────────────────────────────────────────
 master_career_document.md
-resume.tex
-.vscode/
-job_match_analysis*
-*.ipynb
+CLAUDE.md
+
+# ── Generated data (all pipeline outputs land here) ───────────────────────────
+data/
+
+# ── Compiled CVs and cover letters ────────────────────────────────────────────
 output/
-prompts/
+
+# ── Legacy personal files ──────────────────────────────────────────────────────
+legacy/*.ipynb
+legacy/*.xlsx
+legacy/resume.tex
+
+# ── Editor ────────────────────────────────────────────────────────────────────
+.vscode/
+
+# ── Misc ──────────────────────────────────────────────────────────────────────
+job_match_analysis*
+__pycache__/
+*.pyc
